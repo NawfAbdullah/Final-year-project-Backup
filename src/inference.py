@@ -32,12 +32,17 @@ class DanceToMusicInference:
         with open(config_path) as f:
             self.config = yaml.safe_load(f)
         
-        # Load model
+        # Load model with proper parameters from config
         from src.music_generator import DanceToMusicModel
         self.model = DanceToMusicModel(
             dance_feature_dim=self.config['dance_feature_dim'],
             vocab_size=self.config['vocab_size'],
-            condition_dim=self.config['condition_dim']
+            condition_dim=self.config['condition_dim'],
+            embedding_dim=self.config.get('embedding_dim', 256),
+            hidden_dim=self.config.get('hidden_dim', 512),
+            num_layers=self.config.get('num_layers', 2),
+            num_heads=self.config.get('num_heads', 8),
+            max_seq_len=self.config.get('max_seq_len', 1024)
         ).to(self.device)
         
         checkpoint = torch.load(model_path, map_location=self.device)

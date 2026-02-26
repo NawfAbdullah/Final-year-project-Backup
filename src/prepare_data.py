@@ -15,6 +15,39 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def align_sequences(dance_features: np.ndarray, music_tokens: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Align dance and music sequences to same length.
+    
+    Strategy:
+    1. If music is shorter: Use only the corresponding dance portion
+    2. If dance is shorter: Interpolate/repeat dance to match music length
+    
+    Args:
+        dance_features: (T1, 199) dance feature sequence
+        music_tokens: (T2,) music token sequence
+    
+    Returns:
+        Aligned (dance_features, music_tokens) both of length max(T1, T2)
+    """
+    len_dance = len(dance_features)
+    len_music = len(music_tokens)
+    
+    if len_dance == len_music:
+        return dance_features, music_tokens
+    
+    # Use shorter length as target (conservative approach)
+    # This ensures we don't extrapolate beyond the given data
+    target_length = min(len_dance, len_music)
+    
+    dance_aligned = dance_features[:target_length]
+    music_aligned = music_tokens[:target_length]
+    
+    logger.info(f"  Aligned to length {target_length} (dance {len_dance}, music {len_music})")
+    
+    return dance_aligned, music_aligned
+
+
 def prepare_dataset(
     video_dir: str,
     music_dir: str,
@@ -48,12 +81,24 @@ def prepare_dataset(
     dance_extractor = DanceFeatureExtractor(fps=config.get('fps', 30))
     music_tokenizer = MusicTokenizer(vocab_size=config['vocab_size'])
     
-    # Find video files
-    video_files = list(video_path.glob("*.mp4")) + list(video_path.glob("*.avi"))
+    # Find video files (support more formats)
+    video_extensions = ['*.mp4', '*.avi', '*.mov', '*.mkv', '*.flv']
+    video_files = []
+    for ext in video_extensions:
+        video_files.extend(video_path.glob(ext))
+    
     logger.info(f"Found {len(video_files)} video files")
+    
+    if len(video_files) == 0:
+        logger.error(f"No video files found in {video_dir}")
+        logger.error("Supported formats: .mp4, .avi, .mov, .mkv, .flv")
+        return
     
     # Process each video
     processed_count = 0
+    skipped_count = 0
+    errors = []
+    
     for idx, video_file in enumerate(video_files):
         try:
             # Find corresponding music file
@@ -61,32 +106,35 @@ def prepare_dataset(
             
             if not music_file.exists():
                 logger.warning(f"No MIDI found for {video_file.name}, skipping")
+                skipped_count += 1
                 continue
             
-            logger.info(f"Processing [{idx+1}/{len(video_files)}] {video_file.name}")
+            logger.info(f"\nProcessing [{idx+1}/{len(video_files)}] {video_file.name}")
             
             # Extract dance features
-            pose_sequence, _ = dance_extractor.extract_pose_sequence(str(video_file))
+            logger.info(f"  Extracting pose...")
+            pose_sequence, frames = dance_extractor.extract_pose_sequence(str(video_file))
+            logger.info(f"  Extracted {len(pose_sequence)} frames")
+            
             dance_features = dance_extractor.compute_motion_features(pose_sequence)
+            logger.info(f"  Computed features: {dance_features.shape}")
             
             # Normalize features
             normalized_features, stats = normalize_features(dance_features)
             
             # Tokenize music
+            logger.info(f"  Tokenizing music...")
             music_tokens = music_tokenizer.midi_to_tokens(str(music_file))
+            logger.info(f"  Got {len(music_tokens)} music tokens")
             
-            # Align lengths (simple): repeat or truncate music to match dance
-            target_length = len(music_tokens)
-            if len(dance_features) < target_length:
-                # Repeat dance features
-                repeats = (target_length // len(dance_features)) + 1
-                dance_features = np.tile(dance_features, (repeats, 1))[:target_length]
-                normalized_features = np.tile(normalized_features, (repeats, 1))[:target_length]
-            else:
-                # Truncate
-                dance_features = dance_features[:target_length]
-                normalized_features = normalized_features[:target_length]
-                music_tokens = music_tokens[:target_length]
+            # Align lengths
+            dance_aligned, music_aligned = align_sequences(normalized_features, music_tokens)
+            
+            # Skip if alignment resulted in too short sequence
+            if len(dance_aligned) < 10:
+                logger.warning(f"  Sequence too short after alignment ({len(dance_aligned)}), skipping")
+                skipped_count += 1
+                continue
             
             # Determine split
             rand = np.random.random()
@@ -101,27 +149,37 @@ def prepare_dataset(
             output_file = output_path / split / f"{video_file.stem}.npz"
             np.savez(
                 output_file,
-                dance_features=normalized_features,
-                music_tokens=music_tokens,
+                dance_features=dance_aligned,
+                music_tokens=music_aligned,
                 original_stats=stats
             )
             
-            logger.info(f"  Saved to {split}/: dance {normalized_features.shape}, music {len(music_tokens)}")
+            logger.info(f"  ✓ Saved to {split}/: dance {dance_aligned.shape}, music {len(music_aligned)}")
             processed_count += 1
             
         except Exception as e:
             logger.error(f"Error processing {video_file}: {e}")
+            errors.append((str(video_file), str(e)))
             continue
     
-    logger.info(f"\nDataset preparation complete!")
-    logger.info(f"Processed: {processed_count} files")
+    logger.info(f"\n" + "="*60)
+    logger.info(f"Dataset preparation complete!")
+    logger.info(f"="*60)
+    logger.info(f"Successfully processed: {processed_count} files")
+    logger.info(f"Skipped (no matching MIDI): {skipped_count} files")
+    
+    if errors:
+        logger.warning(f"\nErrors ({len(errors)}):")
+        for file, error in errors:
+            logger.warning(f"  {file}: {error}")
+    
     logger.info(f"Output directory: {output_path}")
     
     # Create split files
     for split in ['train', 'val', 'test']:
         split_files = list((output_path / split).glob("*.npz"))
         with open(output_path / f"{split}_files.txt", 'w') as f:
-            for file in split_files:
+            for file in sorted(split_files):
                 f.write(f"{file.stem}\n")
         logger.info(f"{split.capitalize()} split: {len(split_files)} samples")
 

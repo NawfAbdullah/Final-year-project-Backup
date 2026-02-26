@@ -7,8 +7,8 @@ condition_dim: 128     # Dance condition embedding dimension
 
 # Music Transformer
 embedding_dim: 256
-hidden_dim: 512
-num_layers: 4
+hidden_dim: 256
+num_layers: 2
 num_heads: 8
 max_seq_len: 2048
 
@@ -21,8 +21,8 @@ warmup_steps: 10000
 
 # Data
 data_dir: "data/processed"
-max_dance_length: 512
-max_music_length: 1024
+max_dance_length: 256
+max_music_length: 512
 
 # Inference
 default_tempo: 120

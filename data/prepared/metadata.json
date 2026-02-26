@@ -1,0 +1,8 @@
+{
+  "total_samples": 1,
+  "train_samples": 0,
+  "val_samples": 0,
+  "test_samples": 1,
+  "input_dir": "C:\\Users\\knawf\\finalyear\\data\\raw",
+  "output_dir": "C:\\Users\\knawf\\finalyear\\data\\prepared"
+}
