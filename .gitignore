@@ -145,3 +145,4 @@ results/
 logs/
 *.png
 !notebooks/*.png
+data/
